@@ -1,0 +1,9 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    
+    # Arahkan root domain ke folder public
+    RewriteRule ^$ public/ [L]
+    
+    # Arahkan semua request lain ke folder public
+    RewriteRule ^((?!public/).*)$ public/$1 [L,NC]
+</IfModule>
