@@ -1,43 +1,67 @@
 <?php
-// File: config/database.php
+// File: config/db.php
 
 class Database {
-    // Properti untuk menyimpan koneksi
-    public $conn;
+    private $oltp_conn = null;
+    private $olap_conn = null;
 
-    public function getConnection() {
-        $this->conn = null;
-
-        try {
-            // Pastikan Konstanta dari config.php terbaca
-            // Jika file ini dipanggil terpisah, pastikan config.php di-load
-            if (!defined('DB_HOST')) {
-                require_once __DIR__ . '/config.php';
-            }
-
-            // 1. Aktifkan Error Reporting Strict untuk MySQLi
-            mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-
-            // 2. Buat Koneksi Baru
-            $this->conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
-
-            // 3. Set Charset UTF8mb4 (Penting untuk keamanan & emoji)
-            $this->conn->set_charset("utf8mb4");
-
-        } catch(Exception $e) {
-            // Log error di server (jangan tampilkan detail ke user)
-            // Pastikan folder 'logs' ada sesuai config.php
-            if (defined('LOG_FILE')) {
-                error_log("Database Connection Error: " . $e->getMessage(), 3, LOG_FILE);
-            } else {
-                error_log("Database Connection Error: " . $e->getMessage());
-            }
-
-            // Tampilkan pesan user-friendly
-            die("<h1>Maaf, Server Sedang Sibuk.</h1><p>Kami sedang mengalami gangguan koneksi database. Silakan coba beberapa saat lagi.</p>");
+    public function __construct() {
+        if (!defined('DB_HOST')) {
+            require_once __DIR__ . '/config.php';
         }
+    }
 
-        return $this->conn;
+    /**
+     * Membuka koneksi ke Database Transaksional (OLTP)
+     */
+    public function getOLTPConnection() {
+        if ($this->oltp_conn === null) {
+            try {
+                $dsn = "mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4";
+                $options = [
+                    PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_EMULATE_PREPARES   => false,
+                ];
+                $this->oltp_conn = new PDO($dsn, DB_USER, DB_PASS, $options);
+            } catch (PDOException $e) {
+                $this->logAndDie($e->getMessage());
+            }
+        }
+        return $this->oltp_conn;
+    }
+
+    /**
+     * Membuka koneksi ke Database Data Warehouse (OLAP)
+     */
+    public function getOLAPConnection() {
+        if ($this->olap_conn === null) {
+            try {
+                $dsn = "mysql:host=" . DWH_HOST . ";dbname=" . DWH_NAME . ";charset=utf8mb4";
+                $options = [
+                    PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_EMULATE_PREPARES   => false,
+                ];
+                $this->olap_conn = new PDO($dsn, DWH_USER, DWH_PASS, $options);
+            } catch (PDOException $e) {
+                $this->logAndDie($e->getMessage());
+            }
+        }
+        return $this->olap_conn;
+    }
+
+    private $conn;
+    public function getConnection() {
+         return $this->getOLTPConnection();
+    }
+
+    private function logAndDie($error_message) {
+        if (defined('LOG_FILE')) {
+            error_log("Database Connection Error: " . $error_message, 3, LOG_FILE);
+        } else {
+            error_log("Database Connection Error: " . $error_message);
+        }
+        die("<h1>Maaf, Server Sedang Sibuk.</h1><p>Kami sedang mengalami gangguan koneksi database. Silakan coba beberapa saat lagi.</p>");
     }
 }
-?>

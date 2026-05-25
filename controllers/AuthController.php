@@ -1,43 +1,42 @@
 <?php
+// File: controllers/AuthController.php
+
 // Pastikan path helper benar dan gunakan require_once
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'AuthHelper.php';
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'CsrfHelper.php';
-require_once PROJECT_ROOT . DS . 'helpers' . DS . 'TotpHelper.php'; // Load TotpHelper di atas agar rapi
-require_once PROJECT_ROOT . DS . 'vendor' . DS . 'autoload.php'; // Load Library Google Client
+require_once PROJECT_ROOT . DS . 'helpers' . DS . 'TotpHelper.php'; 
+require_once PROJECT_ROOT . DS . 'vendor' . DS . 'autoload.php'; 
 
 class AuthController {
-    private $mysqli;
+    private $mysqli; // Variabel penampung objek koneksi PDO
 
     public function __construct($db) {
         $this->mysqli = $db;
     }
 
     // --- 1. FITUR LOGIN BIASA ---
-public function login() {
+    public function login() {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             CsrfHelper::verify(); 
             $email = $_POST['email'];
             $pass  = $_POST['password'];
 
-            // 1. CEK RATE LIMIT (SATPOPP)
-            // Sebelum cek password, cek dulu apakah dia lagi dihukum/diblokir?
+            // 1. CEK RATE LIMIT
             $checkSecurity = AuthHelper::checkRateLimit($email, $this->mysqli);
             if ($checkSecurity !== true) {
-                // Jika diblokir, langsung tolak tanpa cek password
                 $error = $checkSecurity;
                 require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'login.php';
-                return; // Stop proses
+                return; 
             }
 
-            // 2. PROSES LOGIN NORMAL
+            // 2. PROSES LOGIN NORMAL (PDO)
             $stmt = $this->mysqli->prepare("SELECT u.*, r.name as role_name FROM users u JOIN roles r ON u.role_id = r.id WHERE u.email = ?");
-            $stmt->bind_param("s", $email);
-            $stmt->execute();
-            $user = $stmt->get_result()->fetch_assoc();
+            $stmt->execute([$email]);
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if ($user && password_verify($pass, $user['password'])) {
                 // LOGIN SUKSES
-                AuthHelper::resetFailure($email, $this->mysqli); // Hapus catatan gagal
+                AuthHelper::resetFailure($email, $this->mysqli); 
                 
                 $this->setSession($user);
                 
@@ -52,7 +51,6 @@ public function login() {
 
             } else {
                 // LOGIN GAGAL
-                // Catat kegagalan ini ke database
                 AuthHelper::recordFailure($email, $this->mysqli);
                 
                 $error = "Email atau Password salah.";
@@ -63,7 +61,7 @@ public function login() {
         }
     }
 
-    // --- 2. FITUR LOGIN DENGAN GOOGLE (BARU) ---
+    // --- 2. FITUR LOGIN DENGAN GOOGLE ---
     public function loginWithGoogle() {
         $client = new Google_Client();
         $client->setClientId(GOOGLE_CLIENT_ID);
@@ -89,7 +87,6 @@ public function login() {
             if (!isset($token['error'])) {
                 $client->setAccessToken($token['access_token']);
                 
-                // Ambil Info User dari Google
                 $google_oauth = new Google_Service_Oauth2($client);
                 $google_account_info = $google_oauth->userinfo->get();
                 
@@ -97,42 +94,34 @@ public function login() {
                 $name  = $google_account_info->name;
                 $g_id  = $google_account_info->id;
 
-                // Cek Database (Join Role agar session lengkap)
+                // Cek Database menggunakan PDO
                 $stmt = $this->mysqli->prepare("SELECT u.*, r.name as role_name FROM users u JOIN roles r ON u.role_id = r.id WHERE u.email = ?");
-                $stmt->bind_param("s", $email);
-                $stmt->execute();
-                $user = $stmt->get_result()->fetch_assoc();
+                $stmt->execute([$email]);
+                $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
                 if ($user) {
-                    // USER LAMA: Update google_id jika belum ada
                     if (empty($user['google_id'])) {
                         $upd = $this->mysqli->prepare("UPDATE users SET google_id = ? WHERE id = ?");
-                        $upd->bind_param("si", $g_id, $user['id']);
-                        $upd->execute();
+                        $upd->execute([$g_id, $user['id']]);
                     }
                     
-                    // Login sukses
                     $this->setSession($user);
                     $this->redirectBasedOnRole($user['role_name']);
 
                 } else {
-                    // USER BARU: Register Otomatis
-                    // Buat password acak karena login via Google
+                    // USER BARU: Register Otomatis (PDO)
                     $dummy_pass = password_hash(bin2hex(random_bytes(10)), PASSWORD_BCRYPT); 
                     
-                    // Insert (Role ID 3 = User)
                     $ins = $this->mysqli->prepare("INSERT INTO users (username, email, password, google_id, role_id) VALUES (?, ?, ?, ?, 3)");
-                    $ins->bind_param("ssss", $name, $email, $dummy_pass, $g_id);
                     
-                    if ($ins->execute()) {
-                        // Set Session Manual untuk user baru
-                        $_SESSION['user_id'] = $ins->insert_id;
+                    if ($ins->execute([$name, $email, $dummy_pass, $g_id])) {
+                        $_SESSION['user_id'] = $this->mysqli->lastInsertId();
                         $_SESSION['user']    = $name;
-                        $_SESSION['role']    = 'user'; // Default role name
+                        $_SESSION['role']    = 'user';
 
                         header("Location: " . BASE_URL . "/home");
                     } else {
-                        die("Gagal membuat user baru: " . $ins->error);
+                        die("Gagal membuat user baru.");
                     }
                 }
                 exit;
@@ -151,25 +140,23 @@ public function login() {
             $email    = $_POST['email'];
             $password = $_POST['password'];
 
-            // Cek Email Kembar
+            // Cek Email Kembar (PDO)
             $check = $this->mysqli->prepare("SELECT id FROM users WHERE email = ?");
-            $check->bind_param("s", $email);
-            $check->execute();
-            if ($check->get_result()->num_rows > 0) {
+            $check->execute([$email]);
+            if ($check->fetch()) {
                 $error = "Email sudah terdaftar!";
                 require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'register.php';
                 return;
             }
 
-            // Hash & Insert
+            // Hash & Insert (PDO)
             $hashed_pass = password_hash($password, PASSWORD_BCRYPT);
             $stmt = $this->mysqli->prepare("INSERT INTO users (role_id, username, email, password) VALUES (3, ?, ?, ?)");
-            $stmt->bind_param("sss", $username, $email, $hashed_pass);
 
-            if ($stmt->execute()) {
+            if ($stmt->execute([$username, $email, $hashed_pass])) {
                 header("Location: " . BASE_URL . "/auth/login?msg=registered");
             } else {
-                $error = "Gagal mendaftar: " . $stmt->error;
+                $error = "Gagal mendaftar.";
                 require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'register.php';
             }
         } else {
@@ -180,37 +167,31 @@ public function login() {
     // --- FITUR REGISTER KHUSUS PENJUAL ---
     public function registerSeller() {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $username   = $_POST['username']; // Nama Pemilik
-            $store_name = $_POST['store_name']; // Nama Toko
+            $username   = $_POST['username']; 
+            $store_name = $_POST['store_name']; 
             $email      = $_POST['email'];
             $password   = $_POST['password'];
 
-            // 1. Cek Email Kembar
+            // Cek Email Kembar (PDO)
             $check = $this->mysqli->prepare("SELECT id FROM users WHERE email = ?");
-            $check->bind_param("s", $email);
-            $check->execute();
-            if ($check->get_result()->num_rows > 0) {
+            $check->execute([$email]);
+            if ($check->fetch()) {
                 $error = "Email sudah terdaftar!";
                 require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'register_seller.php';
                 return;
             }
 
-            // 2. Hash Password & Insert
-            // PENTING: role_id di-set ke 2 (Admin/Seller)
+            // Hash & Insert (PDO)
             $hashed_pass = password_hash($password, PASSWORD_BCRYPT);
-            
             $stmt = $this->mysqli->prepare("INSERT INTO users (role_id, username, store_name, email, password) VALUES (2, ?, ?, ?, ?)");
-            $stmt->bind_param("ssss", $username, $store_name, $email, $hashed_pass);
 
-            if ($stmt->execute()) {
-                // Opsional: Langsung login setelah daftar
+            if ($stmt->execute([$username, $store_name, $email, $hashed_pass])) {
                 header("Location: " . BASE_URL . "/auth/login?msg=seller_registered");
             } else {
-                $error = "Gagal mendaftar: " . $stmt->error;
+                $error = "Gagal mendaftar.";
                 require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'register_seller.php';
             }
         } else {
-            // Tampilkan View Register Seller
             require PROJECT_ROOT . DS . 'views' . DS . 'auth' . DS . 'register_seller.php';
         }
     }
@@ -226,14 +207,14 @@ public function login() {
             $code = $_POST['totp_code'];
             $user_id = $_SESSION['user_id'];
 
+            // Menggunakan PDO
             $stmt = $this->mysqli->prepare("SELECT totp_secret, r.name as role_name FROM users JOIN roles r ON users.role_id = r.id WHERE users.id = ?");
-            $stmt->bind_param("i", $user_id);
-            $stmt->execute();
-            $user = $stmt->get_result()->fetch_assoc();
+            $stmt->execute([$user_id]);
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (TotpHelper::verify($user['totp_secret'], $code)) {
                 unset($_SESSION['2fa_pending']);
-                $this->redirectBasedOnRole($user['role_name']); // Gunakan helper redirect
+                $this->redirectBasedOnRole($user['role_name']); 
                 exit;
             } else {
                 $error = "Kode salah.";
@@ -250,8 +231,7 @@ public function login() {
         header("Location: " . BASE_URL . "/auth/login");
     }
 
-    // --- HELPER INTERNAL CLASS (Biar codingan tidak berulang) ---
-    
+    // --- HELPER INTERNAL CLASS ---
     private function setSession($user) {
         $_SESSION['user_id'] = $user['id'];
         $_SESSION['user']    = $user['username'];

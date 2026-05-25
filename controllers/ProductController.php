@@ -3,10 +3,12 @@
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'AuthHelper.php';
 
 class ProductController {
-    private $mysqli;
+    private $pdo;
 
     public function __construct($db) {
-        $this->mysqli = $db;
+        // Pastikan menggunakan instance dari PDO sesuai arsitektur proyek
+        $this->pdo = $db;
+        
         // Cek Role: Hanya Admin dan Superadmin yang boleh masuk
         if (!isset($_SESSION['role']) || ($_SESSION['role'] !== 'admin' && $_SESSION['role'] !== 'superadmin')) {
              header("Location: " . BASE_URL . "/auth/login");
@@ -19,14 +21,14 @@ class ProductController {
         $seller_id = $_SESSION['user_id'];
         
         if ($_SESSION['role'] == 'superadmin') {
-            $stmt = $this->mysqli->prepare("SELECT * FROM products ORDER BY created_at DESC");
+            $stmt = $this->pdo->prepare("SELECT * FROM products ORDER BY created_at DESC");
+            $stmt->execute();
         } else {
-            $stmt = $this->mysqli->prepare("SELECT * FROM products WHERE seller_id = ? ORDER BY created_at DESC");
-            $stmt->bind_param("i", $seller_id);
+            $stmt = $this->pdo->prepare("SELECT * FROM products WHERE seller_id = ? ORDER BY created_at DESC");
+            $stmt->execute([$seller_id]);
         }
         
-        $stmt->execute();
-        $products = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $products = $stmt->fetchAll(PDO::FETCH_ASSOC);
         
         require PROJECT_ROOT . DS . 'views' . DS . 'admin' . DS . 'products.php';
     }
@@ -57,32 +59,31 @@ class ProductController {
                 }
             }
 
-            $stmt = $this->mysqli->prepare("INSERT INTO products (seller_id, name, description, price, stock, image) VALUES (?, ?, ?, ?, ?, ?)");
-            $stmt->bind_param("issdis", $seller_id, $name, $desc, $price, $stock, $imagePath);
+            $stmt = $this->pdo->prepare("INSERT INTO products (seller_id, name, description, price, stock, image) VALUES (?, ?, ?, ?, ?, ?)");
             
-            if ($stmt->execute()) {
+            if ($stmt->execute([$seller_id, $name, $desc, $price, $stock, $imagePath])) {
                 header("Location: " . BASE_URL . "/product/index");
             } else {
-                echo "Error: " . $stmt->error;
+                $errorInfo = $stmt->errorInfo();
+                echo "Error: " . $errorInfo[2];
             }
         }
     }
 
-    // 3. EDIT PRODUK (Tampilkan Form) -> INI YANG TADI ERROR
+    // 3. EDIT PRODUK (Tampilkan Form)
     public function edit($id) {
         $seller_id = $_SESSION['user_id'];
         
         // Ambil data produk (Cek kepemilikan jika bukan superadmin)
         if ($_SESSION['role'] == 'superadmin') {
-            $stmt = $this->mysqli->prepare("SELECT * FROM products WHERE id = ?");
-            $stmt->bind_param("i", $id);
+            $stmt = $this->pdo->prepare("SELECT * FROM products WHERE id = ?");
+            $stmt->execute([$id]);
         } else {
-            $stmt = $this->mysqli->prepare("SELECT * FROM products WHERE id = ? AND seller_id = ?");
-            $stmt->bind_param("ii", $id, $seller_id);
+            $stmt = $this->pdo->prepare("SELECT * FROM products WHERE id = ? AND seller_id = ?");
+            $stmt->execute([$id, $seller_id]);
         }
 
-        $stmt->execute();
-        $product = $stmt->get_result()->fetch_assoc();
+        $product = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$product) {
             echo "<script>alert('Produk tidak ditemukan atau akses ditolak.'); window.location.href='" . BASE_URL . "/product/index';</script>";
@@ -93,7 +94,7 @@ class ProductController {
         require PROJECT_ROOT . DS . 'views' . DS . 'admin' . DS . 'product_edit.php';
     }
 
-    // 4. UPDATE PRODUK (Simpan Perubahan) -> INI JUGA PERLU
+    // 4. UPDATE PRODUK (Simpan Perubahan)
     public function update($id) {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $seller_id = $_SESSION['user_id'];
@@ -105,7 +106,6 @@ class ProductController {
             // Logika Update Gambar (Hanya jika ada upload baru)
             $imageQueryPart = ""; 
             $params = [$name, $desc, $price, $stock];
-            $types = "ssdi";
 
             if (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
                 $fileName = time() . '_' . basename($_FILES["image"]["name"]);
@@ -116,30 +116,27 @@ class ProductController {
                     if (move_uploaded_file($_FILES["image"]["tmp_name"], $targetFile)) {
                         $imageQueryPart = ", image = ?";
                         $params[] = $fileName;
-                        $types .= "s";
                     }
                 }
             }
 
             $params[] = $id;
-            $types .= "i";
 
             $whereClause = "WHERE id = ?";
             if ($_SESSION['role'] !== 'superadmin') {
                 $whereClause .= " AND seller_id = ?";
                 $params[] = $seller_id;
-                $types .= "i";
             }
 
             $sql = "UPDATE products SET name = ?, description = ?, price = ?, stock = ? $imageQueryPart $whereClause";
             
-            $stmt = $this->mysqli->prepare($sql);
-            $stmt->bind_param($types, ...$params);
+            $stmt = $this->pdo->prepare($sql);
 
-            if ($stmt->execute()) {
+            if ($stmt->execute($params)) {
                 header("Location: " . BASE_URL . "/product/index");
             } else {
-                echo "Gagal update: " . $stmt->error;
+                $errorInfo = $stmt->errorInfo();
+                echo "Gagal update: " . $errorInfo[2];
             }
         }
     }
@@ -149,14 +146,13 @@ class ProductController {
         $seller_id = $_SESSION['user_id'];
         
         if ($_SESSION['role'] == 'superadmin') {
-             $stmt = $this->mysqli->prepare("DELETE FROM products WHERE id = ?");
-             $stmt->bind_param("i", $id);
+             $stmt = $this->pdo->prepare("DELETE FROM products WHERE id = ?");
+             $stmt->execute([$id]);
         } else {
-             $stmt = $this->mysqli->prepare("DELETE FROM products WHERE id = ? AND seller_id = ?");
-             $stmt->bind_param("ii", $id, $seller_id);
+             $stmt = $this->pdo->prepare("DELETE FROM products WHERE id = ? AND seller_id = ?");
+             $stmt->execute([$id, $seller_id]);
         }
         
-        $stmt->execute();
         header("Location: " . BASE_URL . "/product/index");
     }
 }

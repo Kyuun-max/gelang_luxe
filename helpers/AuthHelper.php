@@ -10,11 +10,10 @@ class AuthHelper {
         $ip = $_SERVER['REMOTE_ADDR'];
         $time_limit = time() - self::BLOCK_DURATION;
 
-        // Hitung berapa kali gagal dalam 30 detik terakhir
+        // Hitung berapa kali gagal dalam 30 detik terakhir menggunakan PDO
         $stmt = $mysqli->prepare("SELECT COUNT(*) as total FROM login_attempts WHERE (email = ? OR ip_address = ?) AND attempt_time > ?");
-        $stmt->bind_param("ssi", $email, $ip, $time_limit);
-        $stmt->execute();
-        $result = $stmt->get_result()->fetch_assoc();
+        $stmt->execute([$email, $ip, $time_limit]);
+        $result = $stmt->fetch(PDO::FETCH_ASSOC);
         
         $failed_attempts = $result['total'];
 
@@ -31,19 +30,16 @@ class AuthHelper {
         $time = time();
 
         $stmt = $mysqli->prepare("INSERT INTO login_attempts (ip_address, email, attempt_time) VALUES (?, ?, ?)");
-        $stmt->bind_param("ssi", $ip, $email, $time);
-        $stmt->execute();
+        $stmt->execute([$ip, $email, $time]);
     }
 
     // 3. RESET KEGAGALAN (Jika Login Sukses)
     public static function resetFailure($email, $mysqli) {
         $ip = $_SERVER['REMOTE_ADDR'];
         $stmt = $mysqli->prepare("DELETE FROM login_attempts WHERE email = ? OR ip_address = ?");
-        $stmt->bind_param("ss", $email, $ip);
-        $stmt->execute();
+        $stmt->execute([$email, $ip]);
     }
 
-    // --- FUNGSI BARU (YANG TADI ERROR) ---
     // 4. CEK ROLE USER (ADMIN/SUPERADMIN)
     public static function requireRole($requiredRole) {
         // Pastikan session aktif

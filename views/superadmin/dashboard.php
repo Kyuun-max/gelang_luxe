@@ -1,5 +1,14 @@
 <?php include PROJECT_ROOT . DS . 'views' . DS . 'layouts' . DS . 'header.php'; ?>
-
+<?php
+// Konversi object Users menjadi array jika yang dikirim adalah object kumpulan data
+if (is_object($users) && method_exists($users, 'fetchAll')) {
+    $users = $users->fetchAll(PDO::FETCH_ASSOC);
+} elseif (is_object($users) && property_exists($users, 'data')) {
+    $users = $users->data; // Sesuaikan jika objek Anda membungkus array di dalam properti
+} else {
+    $users = (array) $users; // Type casting paksa jika objeknya iterable
+}
+?>
 <style>
     .card-dash {
         border: none;
@@ -154,8 +163,11 @@
 
         <div class="col-lg-5 mb-4">
             <div class="card card-dash border-0">
-                <div class="card-header bg-white border-bottom py-3">
+                <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
                     <h5 class="card-title fw-bold mb-0" style="color: #d63384;">Pengguna Terbaru</h5>
+                    <a href="<?= BASE_URL ?>/analytics" class="btn btn-sm shadow-sm text-white" style="background:#d63384; border-radius:8px;">
+                        <i class="bi bi-bar-chart-line-fill me-1"></i> Analytics
+                    </a>    
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -169,7 +181,6 @@
                             </thead>
                             <tbody>
                                 <?php 
-                                // Ambil 5 user teratas saja untuk preview
                                 $previewUsers = array_slice($users, 0, 5); 
                                 foreach($previewUsers as $u): 
                                 ?>
@@ -184,9 +195,13 @@
                                         </div>
                                     </td>
                                     <td>
-                                        <?php if($u['role_name'] == 'superadmin'): ?>
+                                        <?php 
+                                        // Pengecekan dimodifikasi agar mendukung role_id (database asli) maupun string role_name
+                                        $userRole = $u['role_id'] ?? $u['role_name'] ?? 3;
+                                        if($userRole == 1 || $userRole === 'superadmin'): 
+                                        ?>
                                             <span class="badge bg-dark">Owner</span>
-                                        <?php elseif($u['role_name'] == 'admin'): ?>
+                                        <?php elseif($userRole == 2 || $userRole === 'admin'): ?>
                                             <span class="badge bg-info text-dark">Seller</span>
                                         <?php else: ?>
                                             <span class="badge bg-secondary opacity-50">User</span>

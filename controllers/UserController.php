@@ -3,10 +3,10 @@ require_once PROJECT_ROOT . DS . 'helpers' . DS . 'AuthHelper.php';
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'TotpHelper.php';
 
 class UserController {
-    private $mysqli;
+    private $pdo;
 
     public function __construct($db) {
-        $this->mysqli = $db;
+        $this->pdo = $db;
         // Wajib Login
         if (!isset($_SESSION['user_id'])) {
             header("Location: " . BASE_URL . "/auth/login");
@@ -23,10 +23,10 @@ class UserController {
                   JOIN roles r ON u.role_id = r.id 
                   WHERE u.id = ?";
                   
-        $stmt = $this->mysqli->prepare($query);
-        $stmt->bind_param("i", $id);
-        $stmt->execute();
-        $user = $stmt->get_result()->fetch_assoc();
+        $stmt = $this->pdo->prepare($query);
+        // Menggunakan eksekusi gaya PDO (mengirimkan parameter di dalam array)
+        $stmt->execute([$id]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         require PROJECT_ROOT . DS . 'views' . DS . 'user' . DS . 'profile.php';
     }
@@ -41,15 +41,15 @@ class UserController {
             if (!empty($password)) {
                 // Update dengan Password Baru
                 $hash = password_hash($password, PASSWORD_BCRYPT);
-                $stmt = $this->mysqli->prepare("UPDATE users SET username = ?, password = ? WHERE id = ?");
-                $stmt->bind_param("ssi", $username, $hash, $id);
+                $stmt = $this->pdo->prepare("UPDATE users SET username = ?, password = ? WHERE id = ?");
+                $success = $stmt->execute([$username, $hash, $id]);
             } else {
                 // Update Nama Saja
-                $stmt = $this->mysqli->prepare("UPDATE users SET username = ? WHERE id = ?");
-                $stmt->bind_param("si", $username, $id);
+                $stmt = $this->pdo->prepare("UPDATE users SET username = ? WHERE id = ?");
+                $success = $stmt->execute([$username, $id]);
             }
 
-            if ($stmt->execute()) {
+            if ($success) {
                 $_SESSION['user'] = $username; // Update session
                 header("Location: " . BASE_URL . "/user/profile?msg=updated");
             } else {
@@ -79,9 +79,8 @@ class UserController {
         if (TotpHelper::verify($secret, $code)) {
             // Kode Benar! Simpan ke DB
             $id = $_SESSION['user_id'];
-            $stmt = $this->mysqli->prepare("UPDATE users SET totp_secret = ?, is_2fa_enabled = 1 WHERE id = ?");
-            $stmt->bind_param("si", $secret, $id);
-            $stmt->execute();
+            $stmt = $this->pdo->prepare("UPDATE users SET totp_secret = ?, is_2fa_enabled = 1 WHERE id = ?");
+            $stmt->execute([$secret, $id]);
 
             unset($_SESSION['temp_secret']);
             header("Location: " . BASE_URL . "/user/profile?msg=2fa_enabled");
@@ -93,7 +92,9 @@ class UserController {
     // Matikan 2FA
     public function disable2fa() {
         $id = $_SESSION['user_id'];
-        $this->mysqli->query("UPDATE users SET totp_secret = NULL, is_2fa_enabled = 0 WHERE id = $id");
+        $stmt = $this->pdo->prepare("UPDATE users SET totp_secret = NULL, is_2fa_enabled = 0 WHERE id = ?");
+        $stmt->execute([$id]);
+        
         header("Location: " . BASE_URL . "/user/profile?msg=2fa_disabled");
     }
 }

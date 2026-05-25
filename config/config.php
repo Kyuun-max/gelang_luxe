@@ -38,6 +38,12 @@ if (!defined('DB_USER')) define('DB_USER', 'root');
 if (!defined('DB_PASS')) define('DB_PASS', '');
 if (!defined('DB_NAME')) define('DB_NAME', 'gelangluxe');
 
+// Database Data Warehouse (OLAP) - TAMBAHAN BARU
+if (!defined('DWH_HOST')) define('DWH_HOST', 'localhost');
+if (!defined('DWH_USER')) define('DWH_USER', 'root');
+if (!defined('DWH_PASS')) define('DWH_PASS', '');
+if (!defined('DWH_NAME')) define('DWH_NAME', 'gelangluxe_dwh');
+
 // 6. KONFIGURASI UPLOAD FILE
 // Path Fisik: C:\xampp\htdocs\GelangLuxe\public\uploads\
 if (!defined('UPLOAD_PATH')) define('UPLOAD_PATH', PROJECT_ROOT . DS . 'public' . DS . 'uploads' . DS);

@@ -1,8 +1,9 @@
 <?php
+// File: controllers/SuperAdminController.php
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'AuthHelper.php';
 
 class SuperAdminController {
-    private $mysqli;
+    private $mysqli; // Menampung objek koneksi berbasis PDO
 
     public function __construct($db) {
         $this->mysqli = $db;
@@ -11,27 +12,25 @@ class SuperAdminController {
     }
 
     public function dashboard() {
-        // 1. Ambil Logs System (10 Terakhir)
-        // Kita ambil kolom 'action' ATAU 'activity' tergantung struktur DB Anda
-        // Untuk aman, kita select * saja
+        // 1. Ambil Logs System (10 Terakhir) - PDO
         $logs_res = $this->mysqli->query("SELECT * FROM system_logs ORDER BY created_at DESC LIMIT 10");
-        $logs = $logs_res->fetch_all(MYSQLI_ASSOC);
+        $logs = $logs_res->fetchAll(PDO::FETCH_ASSOC);
 
-        // 2. Hitung Statistik (Angka Total)
-        $stats['users'] = $this->mysqli->query("SELECT COUNT(*) as c FROM users")->fetch_assoc()['c'];
-        $stats['products'] = $this->mysqli->query("SELECT COUNT(*) as c FROM products")->fetch_assoc()['c'];
-
-        // 3. Ambil Daftar User Terbaru (INI YANG SEBELUMNYA KURANG)
-        // Kita ambil 5 user terakhir beserta nama role-nya
-        $user_query = "
+        // 2. Ambil Semua User untuk Keperluan Counter Statistik dan Intelephense View - PDO
+        $all_user_query = "
             SELECT u.*, r.name as role_name 
             FROM users u 
-            JOIN roles r ON u.role_id = r.id 
-            ORDER BY u.created_at DESC 
-            LIMIT 5
+            LEFT JOIN roles r ON u.role_id = r.id 
+            ORDER BY u.created_at DESC
         ";
-        $users_res = $this->mysqli->query($user_query);
-        $users = $users_res->fetch_all(MYSQLI_ASSOC);
+        $all_users_res = $this->mysqli->query($all_user_query);
+        $users = $all_users_res->fetchAll(PDO::FETCH_ASSOC);
+
+        // 3. Hitung Statistik Riil dari Database
+        $stats['users'] = count($users);
+        
+        $prod_count_res = $this->mysqli->query("SELECT COUNT(*) as c FROM products");
+        $stats['products'] = $prod_count_res->fetch(PDO::FETCH_ASSOC)['c'];
 
         // Kirim semua variabel ($logs, $stats, $users) ke View
         require PROJECT_ROOT . DS . 'views' . DS . 'superadmin' . DS . 'dashboard.php';
@@ -41,53 +40,48 @@ class SuperAdminController {
         // Halaman Manajemen User Lengkap
         $my_id = $_SESSION['user_id'];
         
-        // Ambil semua user kecuali diri sendiri
+        // Ambil semua user kecuali diri sendiri - PDO
         $query = "
             SELECT u.*, r.name as role_name 
             FROM users u 
-            JOIN roles r ON u.role_id = r.id 
+            LEFT JOIN roles r ON u.role_id = r.id 
             WHERE u.id != ?
             ORDER BY u.created_at DESC
         ";
         $stmt = $this->mysqli->prepare($query);
-        $stmt->bind_param("i", $my_id);
-        $stmt->execute();
-        $users = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt->execute([$my_id]);
+        $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         require PROJECT_ROOT . DS . 'views' . DS . 'superadmin' . DS . 'users.php';
     }
 
     public function blockUser($id) {
-        // Block user selama 100 tahun
+        // Block user selama 100 tahun - PDO
         $stmt = $this->mysqli->prepare("UPDATE users SET is_blocked_until = DATE_ADD(NOW(), INTERVAL 100 YEAR) WHERE id = ?");
-        $stmt->bind_param("i", $id);
-        $stmt->execute();
+        $stmt->execute([$id]);
         
         $this->logAction("Memblokir user ID: $id");
         header("Location: " . BASE_URL . "/superadmin/users");
+        exit;
     }
 
     public function unblockUser($id) {
-        // Buka blokir
+        // Buka blokir - PDO
         $stmt = $this->mysqli->prepare("UPDATE users SET is_blocked_until = NULL, failed_attempts = 0 WHERE id = ?");
-        $stmt->bind_param("i", $id);
-        $stmt->execute();
+        $stmt->execute([$id]);
         
         $this->logAction("Membuka blokir user ID: $id");
         header("Location: " . BASE_URL . "/superadmin/users");
+        exit;
     }
 
-    // Helper untuk catat log
+    // Helper untuk catat log ke database gelangluxe - PDO
     private function logAction($action) {
         $uid = $_SESSION['user_id'];
         $ip = $_SERVER['REMOTE_ADDR'];
         
-        // Cek nama kolom di DB (action atau activity)
-        // Kita coba insert ke 'action' dulu, sesuaikan dengan DB Anda
-        // Jika error kolom, ubah query di bawah jadi 'activity'
         $stmt = $this->mysqli->prepare("INSERT INTO system_logs (user_id, action, ip_address) VALUES (?, ?, ?)");
-        $stmt->bind_param("iss", $uid, $action, $ip);
-        $stmt->execute();
+        $stmt->execute([$uid, $action, $ip]);
     }
 }
 ?>

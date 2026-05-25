@@ -1,24 +1,22 @@
 <?php
 class CartController {
-    private $mysqli;
+    private $pdo; // Ubah $mysqli menjadi $pdo
 
     public function __construct($db) {
-        $this->mysqli = $db;
+        $this->pdo = $db; // Pastikan $db adalah instance PDO
         if (!isset($_SESSION['cart'])) {
-            $_SESSION['cart'] = []; // Inisialisasi keranjang kosong
+            $_SESSION['cart'] = [];
         }
     }
 
-    // Tambah item ke session
     public function add() {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id = $_POST['product_id'];
             
-            // Cek stok di DB dulu (opsional, tapi disarankan)
-            $stmt = $this->mysqli->prepare("SELECT stock FROM products WHERE id = ?");
-            $stmt->bind_param("i", $id);
-            $stmt->execute();
-            $prod = $stmt->get_result()->fetch_assoc();
+            // Ganti bind_param dengan execute array
+            $stmt = $this->pdo->prepare("SELECT stock FROM products WHERE id = :id");
+            $stmt->execute(['id' => $id]);
+            $prod = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if ($prod && $prod['stock'] > 0) {
                 if (isset($_SESSION['cart'][$id])) {
@@ -31,17 +29,18 @@ class CartController {
         }
     }
 
-    // Lihat isi keranjang
     public function view() {
         $cartItems = [];
         $totalPrice = 0;
 
         if (!empty($_SESSION['cart'])) {
-            // Ambil detail produk berdasarkan ID yang ada di session
-            $ids = implode(',', array_keys($_SESSION['cart']));
-            $result = $this->mysqli->query("SELECT * FROM products WHERE id IN ($ids)");
+            $ids = array_keys($_SESSION['cart']);
+            // Menggunakan prepare untuk IN clause yang lebih aman
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->pdo->prepare("SELECT * FROM products WHERE id IN ($placeholders)");
+            $stmt->execute($ids);
             
-            while ($row = $result->fetch_assoc()) {
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
                 $row['qty'] = $_SESSION['cart'][$row['id']];
                 $row['subtotal'] = $row['price'] * $row['qty'];
                 $totalPrice += $row['subtotal'];
@@ -51,7 +50,6 @@ class CartController {
         require '../views/cart/view.php';
     }
 
-    // Hapus item
     public function remove($id) {
         if (isset($_SESSION['cart'][$id])) {
             unset($_SESSION['cart'][$id]);
@@ -59,7 +57,6 @@ class CartController {
         header("Location: " . BASE_URL . "/cart/view");
     }
     
-    // Kosongkan
     public function clear() {
         $_SESSION['cart'] = [];
         header("Location: " . BASE_URL . "/cart/view");

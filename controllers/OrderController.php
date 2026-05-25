@@ -3,10 +3,12 @@ require_once PROJECT_ROOT . DS . 'helpers' . DS . 'AuthHelper.php';
 require_once PROJECT_ROOT . DS . 'helpers' . DS . 'MidtransHelper.php'; 
 
 class OrderController {
-    private $mysqli;
+    private $pdo;
 
     public function __construct($db) {
-        $this->mysqli = $db;
+        // Pastikan $db adalah instance dari PDO
+        $this->pdo = $db;
+        
         if (!isset($_SESSION['user_id'])) {
             header("Location: " . BASE_URL . "/auth/login");
             exit;
@@ -20,72 +22,116 @@ class OrderController {
             exit;
         }
 
-        $ids = implode(',', array_keys($cart));
-        $res = $this->mysqli->query("SELECT * FROM products WHERE id IN ($ids)");
+        $ids = array_keys($cart);
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        
+        $stmt = $this->pdo->prepare("SELECT * FROM products WHERE id IN ($placeholders)");
+        $stmt->execute($ids);
         
         $items = [];
         $item_details = [];
-        
-        // PENTING: Reset total jadi 0 dulu
-        $calculated_gross_amount = 0;
+        $total = 0; 
 
-        while($row = $res->fetch_assoc()) {
+        while($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             $qty = (int) $cart[$row['id']];
-            
-            // 1. Pastikan Harga Integer (Bulat)
-            // Midtrans menolak desimal (koma). Kita bulatkan ke bawah.
             $price_int = (int) $row['price'];
 
-            // 2. Masukkan ke Item Details Midtrans
             $item_details[] = [
-                'id'       => substr($row['id'], 0, 50),       // Max 50 char
-                'price'    => $price_int,                      // Wajib Integer
-                'quantity' => $qty,                            // Wajib Integer
-                'name'     => substr($row['name'], 0, 49)      // Max 50 char (potong jika kepanjangan)
+                'id'       => (string)$row['id'],
+                'price'    => $price_int,
+                'quantity' => $qty,
+                'name'     => substr($row['name'], 0, 50)
             ];
 
-            // 3. HITUNG TOTAL DARI HARGA YANG SUDAH DIBULATKAN (Supaya Klop)
-            $calculated_gross_amount += ($price_int * $qty);
-
-            // Data untuk View (Tampilan)
+            $total += ($price_int * $qty);
             $row['qty'] = $qty;
             $items[] = $row;
         }
 
-        // Variabel $total untuk View
-        $total = $calculated_gross_amount;
+        $orderIdCustom = 'ORD-' . time() . '-' . rand(100, 999);
 
-        // 4. Buat Order ID yang Unik & Pendek
-        // Format: ORD-Time-UserID (Contoh: ORD-167822-12)
-        $orderIdCustom = 'ORD-' . time() . '-' . rand(100,999);
-
-        // 5. Susun Parameter Akhir
         $params = [
             'transaction_details' => [
                 'order_id'     => $orderIdCustom,
-                'gross_amount' => $calculated_gross_amount, // Harus sama persis dengan sum(item_details)
+                'gross_amount' => $total, 
             ],
             'item_details' => $item_details,
             'customer_details' => [
-                'first_name' => substr($_SESSION['user'], 0, 20), // Batasi panjang nama
-                'email'      => 'user@test.com', // Email dummy dulu agar aman
+                'first_name' => substr($_SESSION['user'] ?? 'Customer', 0, 20),
+                'email'      => 'user@test.com',
                 'phone'      => '08123456789'
             ]
         ];
 
-        // 6. Debugging (Opsional: Jika masih error, uncomment baris bawah ini untuk lihat JSON)
-        // echo "<pre>"; print_r(json_encode($params, JSON_PRETTY_PRINT)); die();
+        try {
+            $snapToken = MidtransHelper::getSnapToken($params);
+            // Simpan ke session sementara agar bisa diakses di proses() jika perlu
+            $_SESSION['last_snap_token'] = $snapToken;
+            
+            require PROJECT_ROOT . DS . 'views' . DS . 'cart' . DS . 'checkout.php';
+        } catch (Exception $e) {
+            die("<h3>Gagal Koneksi Midtrans</h3><p>Pesan Error: " . $e->getMessage() . "</p>");
+        }
+    }
+
+    public function process() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            header("Location: " . BASE_URL . "/cart/view");
+            exit;
+        }
+
+        $user_id = $_SESSION['user_id'];
+        $cart = $_SESSION['cart'] ?? [];
+        $snapToken = $_SESSION['last_snap_token'] ?? null;
+
+        if (empty($cart)) {
+            header("Location: " . BASE_URL . "/home");
+            exit;
+        }
+
+        $order_id_custom = $_POST['order_id'] ?? ('ORD-' . time() . '-' . rand(100, 999));
+        $total_price = 0;
+
+        $this->pdo->beginTransaction();
 
         try {
-            // Minta Token
-            $snapToken = MidtransHelper::getSnapToken($params);
+            $ids = array_keys($cart);
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->pdo->prepare("SELECT * FROM products WHERE id IN ($placeholders)");
+            $stmt->execute($ids);
             
-            // Jika berhasil, tampilkan View
-            require PROJECT_ROOT . DS . 'views' . DS . 'cart' . DS . 'checkout.php';
-            
+            $products_data = [];
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $products_data[$row['id']] = $row;
+                $total_price += ((int)$row['price'] * (int)$cart[$row['id']]);
+            }
+
+            // Insert ke orders dengan menyimpan snap_token
+            $sql = "INSERT INTO orders (user_id, order_id_custom, total_price, status, created_at, snap_token) VALUES (?, ?, ?, ?, NOW(), ?)";
+            $stmt_order = $this->pdo->prepare($sql);
+            $stmt_order->execute([$user_id, $order_id_custom, $total_price, 'pending', $snapToken]);
+            $order_db_id = $this->pdo->lastInsertId();
+
+            $stmt_item = $this->pdo->prepare("INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (?, ?, ?, ?)");
+            $stmt_stock = $this->pdo->prepare("UPDATE products SET stock = stock - ? WHERE id = ?");
+
+            foreach ($cart as $product_id => $qty) {
+                $price = (int)$products_data[$product_id]['price'];
+                $stmt_item->execute([$order_db_id, $product_id, $qty, $price]);
+                $stmt_stock->execute([$qty, $product_id]);
+            }
+
+            $this->pdo->commit();
+            unset($_SESSION['last_snap_token']); // Bersihkan token dari session
+
+            echo json_encode(['status' => 'success', 'message' => 'Order berhasil dibuat']);
+            exit;
+
         } catch (Exception $e) {
-            // Tampilkan error di layar putih agar jelas penyebabnya
-            die("<h3>Gagal Koneksi Midtrans</h3><p>Pesan Error: " . $e->getMessage() . "</p><br><p>Tips: Pastikan Server Key benar (Access Denied) atau Data Produk valid (Bad Request).</p>");
+            $this->pdo->rollBack();
+            http_response_code(500);
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+            exit;
         }
     }
 
@@ -94,12 +140,9 @@ class OrderController {
         require PROJECT_ROOT . DS . 'views' . DS . 'cart' . DS . 'success.php';
     }
 
-    
     public function history() {
         $user_id = $_SESSION['user_id'];
 
-        // Ambil semua pesanan milik user ini, urutkan dari yang terbaru
-        // Kita gunakan LEFT JOIN ke order_items untuk menghitung total item (opsional tapi bagus)
         $query = "
             SELECT o.*, 
             (SELECT COUNT(*) FROM order_items WHERE order_id = o.id) as total_items
@@ -108,15 +151,10 @@ class OrderController {
             ORDER BY o.created_at DESC
         ";
         
-        $stmt = $this->mysqli->prepare($query);
-        $stmt->bind_param("i", $user_id);
-        $stmt->execute();
-        $orders = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt = $this->pdo->prepare($query);
+        $stmt->execute([$user_id]);
+        $orders = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         require PROJECT_ROOT . DS . 'views' . DS . 'order' . DS . 'history.php';
     }
-
-    
 }
-
-?>
